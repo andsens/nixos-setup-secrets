@@ -18,7 +18,7 @@ type Orphan struct {
 
 // orphans lists the outputs in the state that no destination of the whole configuration declares, of those only the
 // ones for which only is true, when given
-func (config *Config) orphans(log io.Writer, only func(string) bool) ([]Orphan, error) {
+func (config *Config) orphans(log io.Writer, only func(string, OutputState) bool) ([]Orphan, error) {
 	state, err := readState(config.statePath)
 	if err != nil {
 		return nil, err
@@ -31,7 +31,7 @@ func (config *Config) orphans(log io.Writer, only func(string) bool) ([]Orphan, 
 	}
 	var out []Orphan
 	for _, output := range state.sortedOutputs() {
-		if declared[output] || only != nil && !only(output) {
+		if declared[output] || only != nil && !only(output, state.Outputs[output]) {
 			continue
 		}
 		orphan := Orphan{Output: output, OutputState: state.Outputs[output]}
@@ -104,13 +104,15 @@ func Cleanup(config *Config, out, log io.Writer, del bool) error {
 	return nil
 }
 
-// autoCleanup deletes the orphans of the kinds with AutoCleanup and forgets those already gone. It returns the
-// orphans it failed to check or delete
+// autoCleanup deletes the orphans of the kinds with AutoCleanup that the groups of the run wrote, and forgets those
+// already gone. A run limited to groups leaves an orphan recorded without a group alone. It returns the orphans it
+// failed to check or delete
 func (config *Config) autoCleanup(log io.Writer) ([]string, error) {
-	orphans, err := config.orphans(log, func(output string) bool {
+	orphans, err := config.orphans(log, func(output string, written OutputState) bool {
 		kind, _, _ := strings.Cut(output, ":")
 		k, ok := config.OutputKinds[kind]
-		return ok && k.AutoCleanup
+		inRun := config.groups == nil || written.Group != "" && slices.Contains(config.groups, written.Group)
+		return ok && k.AutoCleanup && inRun
 	})
 	if err != nil {
 		return nil, err

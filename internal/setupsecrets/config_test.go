@@ -209,7 +209,7 @@ func stateConfig(t *testing.T, dir string, extra string) *Config {
 			`+extra+`
 		},
 		"destinations": [
-			{"logPrefix": "stored", "requires": ["STORED"], "cmd": "printf %s \"$STORED\" >`+dir+`/value", "outputs": ["file:`+dir+`/value"]},
+			{"logPrefix": "stored", "group": "host", "requires": ["STORED"], "cmd": "printf %s \"$STORED\" >`+dir+`/value", "outputs": ["file:`+dir+`/value"]},
 			{"logPrefix": "plain", "requires": ["PLAIN"], "cmd": "true"}
 		],
 		"outputKinds": {"file": {"exists": "test -e \"$OUTPUT\"", "delete": "rm -f -- \"$OUTPUT\""}}
@@ -331,8 +331,8 @@ func TestCleanup(t *testing.T) {
 }
 
 // autoCleanupConfig has a destination in the group host and one in cluster, which declare nothing, so every output in
-// the state is an orphan. Each orphan is a file in dir
-func autoCleanupConfig(t *testing.T, dir, kinds string, orphans ...string) *Config {
+// the state is an orphan, recorded with the group given for it. Each orphan is a file in dir
+func autoCleanupConfig(t *testing.T, dir, kinds string, orphans map[string]string) *Config {
 	t.Helper()
 	config := testConfig(t, `{
 		"destinations": [
@@ -343,14 +343,14 @@ func autoCleanupConfig(t *testing.T, dir, kinds string, orphans ...string) *Conf
 	}`)
 	config.statePath = filepath.Join(dir, "state.json")
 	err := updateState(config.statePath, func(state *State) {
-		for _, output := range orphans {
-			state.Outputs[output] = OutputState{WrittenBy: "gone"}
+		for output, group := range orphans {
+			state.Outputs[output] = OutputState{WrittenBy: "gone", Group: group}
 		}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, output := range orphans {
+	for output := range orphans {
 		_, file, _ := strings.Cut(output, ":")
 		os.WriteFile(file, nil, 0o600)
 	}
@@ -373,20 +373,23 @@ func TestAutoCleanup(t *testing.T) {
 		_, ok := state.Outputs[output]
 		return ok
 	}
+	selectGroups := func(config *Config, groups ...string) *Config {
+		if err := config.SelectGroups(groups); err != nil {
+			t.Fatal(err)
+		}
+		return config
+	}
 
 	// Off by default
-	config := autoCleanupConfig(t, dir, `"file": {`+fileKind+`}`, "file:"+dir+"/off")
+	config := autoCleanupConfig(t, dir, `"file": {`+fileKind+`}`, map[string]string{"file:" + dir + "/off": "host"})
 	if log, err := auto(t, config, false); err != nil || !exists("off") || !recorded(config, "file:"+dir+"/off") {
 		t.Errorf("a kind without autoCleanup: err %v\n%s", err, log)
 	}
 
-	// On for one kind, off for another, whatever the group of the run
+	// On for one kind, off for another
 	config = autoCleanupConfig(t, dir, `"file": {`+fileKind+`, "autoCleanup": true}, "keep": {`+fileKind+`}`,
-		"file:"+dir+"/on", "keep:"+dir+"/keep")
-	if err := config.SelectGroups([]string{"host"}); err != nil {
-		t.Fatal(err)
-	}
-	log, err := auto(t, config, false)
+		map[string]string{"file:" + dir + "/on": "host", "keep:" + dir + "/keep": "host"})
+	log, err := auto(t, selectGroups(config, "host"), false)
 	if err != nil || exists("on") || recorded(config, "file:"+dir+"/on") ||
 		!strings.Contains(log, "file:"+dir+"/on: Deleting orphan written by gone\n") {
 		t.Errorf("a kind with autoCleanup: err %v\n%s", err, log)
@@ -395,10 +398,38 @@ func TestAutoCleanup(t *testing.T) {
 		t.Errorf("a kind without autoCleanup was touched:\n%s", log)
 	}
 
-	// An orphan already gone is forgotten
-	config = autoCleanupConfig(t, dir, `"file": {`+fileKind+`, "autoCleanup": true}`, "file:"+dir+"/gone")
-	os.Remove(filepath.Join(dir, "gone"))
+	// Only the run of the group that wrote an orphan checks and deletes it. The exists command leaves a mark, so a
+	// check shows
+	marking := `"marking": {"exists": "touch \"$OUTPUT.checked\"; test -e \"$OUTPUT\"", "delete": "rm -f -- \"$OUTPUT\"", "autoCleanup": true}`
+	orphans := map[string]string{"marking:" + dir + "/cluster": "cluster", "marking:" + dir + "/old": ""}
+	config = selectGroups(autoCleanupConfig(t, dir, marking, orphans), "host")
 	log, err = auto(t, config, false)
+	if err != nil || exists("cluster.checked") || !exists("cluster") || !recorded(config, "marking:"+dir+"/cluster") ||
+		strings.Contains(log, dir+"/cluster") {
+		t.Errorf("the run of host touched what cluster wrote: err %v\n%s", err, log)
+	}
+	config = selectGroups(autoCleanupConfig(t, dir, marking, orphans), "cluster")
+	log, err = auto(t, config, false)
+	if err != nil || !exists("cluster.checked") || exists("cluster") || recorded(config, "marking:"+dir+"/cluster") ||
+		!strings.Contains(log, "marking:"+dir+"/cluster: Deleting orphan written by gone\n") {
+		t.Errorf("the run of cluster: err %v\n%s", err, log)
+	}
+	// Neither run checks or deletes an orphan recorded without a group
+	if exists("old.checked") || !exists("old") || !recorded(config, "marking:"+dir+"/old") || strings.Contains(log, dir+"/old") {
+		t.Errorf("a run limited to groups touched an orphan without a group:\n%s", log)
+	}
+	// A run without --group covers every group, so it deletes that one too
+	config = autoCleanupConfig(t, dir, marking, map[string]string{"marking:" + dir + "/old": ""})
+	log, err = auto(t, config, false)
+	if err != nil || exists("old") || recorded(config, "marking:"+dir+"/old") {
+		t.Errorf("a run without --group: err %v\n%s", err, log)
+	}
+
+	// An orphan already gone is forgotten
+	config = autoCleanupConfig(t, dir, `"file": {`+fileKind+`, "autoCleanup": true}`,
+		map[string]string{"file:" + dir + "/gone": "host"})
+	os.Remove(filepath.Join(dir, "gone"))
+	log, err = auto(t, selectGroups(config, "host"), false)
 	if err != nil || recorded(config, "file:"+dir+"/gone") ||
 		!strings.Contains(log, "file:"+dir+"/gone: Orphan written by gone is already gone, forgetting\n") {
 		t.Errorf("an orphan already gone: err %v\n%s", err, log)
@@ -406,8 +437,8 @@ func TestAutoCleanup(t *testing.T) {
 
 	// A delete that fails fails the run and keeps the orphan
 	config = autoCleanupConfig(t, dir, `"broken": {"exists": "true", "delete": "exit 3", "autoCleanup": true}`,
-		"broken:"+dir+"/broken")
-	log, err = auto(t, config, false)
+		map[string]string{"broken:" + dir + "/broken": "host"})
+	log, err = auto(t, selectGroups(config, "host"), false)
 	if err == nil || err.Error() != "Failed cleaning up broken:"+dir+"/broken" ||
 		!strings.Contains(log, "broken:"+dir+"/broken: Deleting orphan failed: exit status 3\n") ||
 		!recorded(config, "broken:"+dir+"/broken") {
@@ -416,11 +447,45 @@ func TestAutoCleanup(t *testing.T) {
 
 	// So does a check that fails
 	config = autoCleanupConfig(t, dir, `"unreachable": {"exists": "exit 2", "delete": "true", "autoCleanup": true}`,
-		"unreachable:"+dir+"/unreachable")
-	log, err = auto(t, config, false)
+		map[string]string{"unreachable:" + dir + "/unreachable": "host"})
+	log, err = auto(t, selectGroups(config, "host"), false)
 	if err == nil || err.Error() != "Failed cleaning up unreachable:"+dir+"/unreachable" ||
 		!strings.Contains(log, "unreachable:"+dir+"/unreachable: Checking orphan failed: exit status 2\n") {
 		t.Errorf("a failing check: err %v\n%s", err, log)
+	}
+}
+
+// The group of a destination is recorded with its outputs whenever it stores, over a record without one
+func TestRecordGroup(t *testing.T) {
+	noSleep(t)
+	dir := t.TempDir()
+	output := "file:" + dir + "/value"
+	group := func() string {
+		state, err := readState(filepath.Join(dir, "state", "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Outputs[output].Group
+	}
+	if _, err := auto(t, stateConfig(t, dir, ""), false); err != nil || group() != "host" {
+		t.Fatalf("first run: err %v, group %q", err, group())
+	}
+	err := updateState(filepath.Join(dir, "state", "state.json"), func(state *State) {
+		state.Outputs[output] = OutputState{WrittenBy: "stored"}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, "state", "state.json")); strings.Contains(string(raw), `"group"`) {
+		t.Errorf("a record without a group is written with one:\n%s", raw)
+	}
+	// An unchanged destination doesn't store, so its record stays without a group
+	if log, err := auto(t, stateConfig(t, dir, ""), true); err != nil || !strings.Contains(log, "stored: Unchanged") ||
+		group() != "" {
+		t.Errorf("unchanged: err %v, group %q\n%s", err, group(), log)
+	}
+	if _, err := auto(t, stateConfig(t, dir, ""), false); err != nil || group() != "host" {
+		t.Errorf("storing again: err %v, group %q", err, group())
 	}
 }
 

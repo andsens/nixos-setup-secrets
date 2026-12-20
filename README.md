@@ -281,12 +281,17 @@ opt-in per kind, with `autoCleanup`:
 setup-secrets.outputKinds.kube.autoCleanup = true;
 ```
 
-Every `--auto` run, whatever its `--group`, then deletes after storing the
-outputs of that kind that no enabled destination declares any more, and
-forgets those already gone. The TUI never deletes by itself. A check or
-delete that fails fails the run, so a run that can't reach what the kind
-needs fails on an orphan of it: the host group at boot, before the cluster
-is up, with a `kube` orphan left over.
+An `--auto` run then deletes after storing the outputs of that kind that
+no enabled destination declares any more and that a destination in the
+groups of the run wrote, and forgets those already gone, so the unit of
+each group cleans up after that group. A run without `--group` covers every
+group. The TUI never deletes by itself. A check or delete that fails fails
+the run.
+
+An output recorded by an older setup-secrets has no group. A run limited to
+groups leaves it alone until the destination that wrote it stores again;
+with `--changed-only` an unchanged destination doesn't store. Until then
+`setup-secrets cleanup --delete` deletes it.
 
 What stays a risk: a destination disabled for a while loses its output.
 Enabled again, it gets the old value back only if the source still has it.

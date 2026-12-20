@@ -172,8 +172,9 @@ string
 
 What the command writes, as ` <kind>:<id> ` with a kind from ` outputKinds `: ` file:/etc/secrets.d/key `,
 ` kube:homepage/sonarr-api-key `\. setup-secrets records the outputs it writes; ` setup-secrets cleanup `
-lists those no destination declares any more and ` --delete ` deletes them, as does every ` --auto ` run for
-a kind with ` autoCleanup `\. With ` --changed-only ` a destination whose output is gone runs again\.
+lists those no destination declares any more and ` --delete ` deletes them, as does the ` --auto ` run of
+the group that wrote one for a kind with ` autoCleanup `\. With ` --changed-only ` a destination whose output
+is gone runs again\.
 
 
 
@@ -371,9 +372,11 @@ attribute set of (submodule)
 
 
 
-Whether every ` --auto ` run, the units of all groups included, deletes after storing the outputs of
-this kind that no enabled destination declares any more\. A destination disabled for a while loses its
-output, and if its source generates the value, it gets a new one when enabled again\.
+Whether an ` --auto ` run deletes after storing the outputs of this kind that no enabled destination
+declares any more and that a destination in the groups of the run wrote, so the unit of a group deletes
+what that group wrote\. An output recorded by an older setup-secrets has no group; a run limited to
+groups leaves it alone until the destination that wrote it stores again\. A destination disabled for a
+while loses its output, and if its source generates the value, it gets a new one when enabled again\.
 
 
 

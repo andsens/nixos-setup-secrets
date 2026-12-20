@@ -18,6 +18,8 @@ type Config struct {
 	OutputKinds  map[string]*OutputKind `json:"outputKinds"`
 	// Every destination, before SelectGroups narrows Destinations: what cleanup compares the state with
 	all []*Destination
+	// The groups SelectGroups kept, nil for all
+	groups []string
 	// Where the state is kept, empty for none
 	statePath string
 }
@@ -58,7 +60,7 @@ type Destination struct {
 type OutputKind struct {
 	Exists string `json:"exists"`
 	Delete string `json:"delete"`
-	// Whether an --auto run deletes the orphans of this kind
+	// Whether an --auto run deletes the orphans of this kind that its groups wrote
 	AutoCleanup bool `json:"autoCleanup"`
 }
 
@@ -135,6 +137,7 @@ func (config *Config) SelectGroups(groups []string) error {
 	config.Destinations = slices.DeleteFunc(config.Destinations, func(dest *Destination) bool {
 		return !slices.Contains(groups, dest.Group)
 	})
+	config.groups = groups
 	return nil
 }
 

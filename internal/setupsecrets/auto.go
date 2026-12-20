@@ -10,7 +10,7 @@ import (
 )
 
 // SetupAuto fetches and stores in one pass, only what changed with changedOnly, then deletes the orphans of the kinds
-// with AutoCleanup. It fails when a fetch command failed, a destination failed or was skipped
+// with AutoCleanup that its groups wrote. It fails when a fetch command failed, a destination failed or was skipped
 // for a secret that has a command, or an orphan couldn't be checked or deleted; a destination waiting for a secret
 // someone has to type in doesn't count
 func SetupAuto(config *Config, changedOnly bool) error {

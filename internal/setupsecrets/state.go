@@ -35,8 +35,10 @@ type DestState struct {
 }
 
 type OutputState struct {
-	WrittenBy string    `json:"writtenBy"`
-	At        time.Time `json:"at"`
+	WrittenBy string `json:"writtenBy"`
+	// The group of the destination, empty in a record written before groups were recorded
+	Group string    `json:"group,omitempty"`
+	At    time.Time `json:"at"`
 }
 
 func newState() *State {
@@ -183,7 +185,7 @@ func (config *Config) record(log io.Writer, stored []*Destination) error {
 		for _, dest := range stored {
 			state.Destinations[dest.LogPrefix] = DestState{Key: destKey(dest, keys), Outputs: dest.Outputs}
 			for _, output := range dest.Outputs {
-				state.Outputs[output] = OutputState{WrittenBy: dest.LogPrefix, At: now}
+				state.Outputs[output] = OutputState{WrittenBy: dest.LogPrefix, Group: dest.Group, At: now}
 			}
 		}
 	})

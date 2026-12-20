@@ -1,6 +1,7 @@
 # The units: the host group runs at boot before sysinit.target and again on every switch, the cluster group follows
 # a stand-in for the service it talks to. With --changed-only an unchanged destination is skipped, one whose output is
-# gone runs again; cleanup finds what a removed destination left behind, and with autoCleanup the unit deletes it
+# gone runs again; cleanup finds what a removed destination left behind, and with autoCleanup the unit of its group
+# deletes it
 { self, pkgs }:
 pkgs.testers.runNixOSTest {
   name = "setup-secrets-units";

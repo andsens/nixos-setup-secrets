@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 )
 
 // Orphan is an output a destination wrote that no destination declares any more
@@ -15,8 +16,9 @@ type Orphan struct {
 	Err    error
 }
 
-// orphans lists the outputs in the state that no destination of the whole configuration declares
-func (config *Config) orphans(log io.Writer) ([]Orphan, error) {
+// orphans lists the outputs in the state that no destination of the whole configuration declares, of those only the
+// ones for which only is true, when given
+func (config *Config) orphans(log io.Writer, only func(string) bool) ([]Orphan, error) {
 	state, err := readState(config.statePath)
 	if err != nil {
 		return nil, err
@@ -29,7 +31,7 @@ func (config *Config) orphans(log io.Writer) ([]Orphan, error) {
 	}
 	var out []Orphan
 	for _, output := range state.sortedOutputs() {
-		if declared[output] {
+		if declared[output] || only != nil && !only(output) {
 			continue
 		}
 		orphan := Orphan{Output: output, OutputState: state.Outputs[output]}
@@ -62,7 +64,7 @@ func Cleanup(config *Config, out, log io.Writer, del bool) error {
 	if config.statePath == "" {
 		return fmt.Errorf("No state file: $NIXOS_SETUP_SECRETS_STATE is not set")
 	}
-	orphans, err := config.orphans(log)
+	orphans, err := config.orphans(log, nil)
 	if err != nil {
 		return err
 	}
@@ -100,4 +102,35 @@ func Cleanup(config *Config, out, log io.Writer, del bool) error {
 		return fmt.Errorf("Failed for %s", slices.Clone(failed))
 	}
 	return nil
+}
+
+// autoCleanup deletes the orphans of the kinds with AutoCleanup and forgets those already gone. It returns the
+// orphans it failed to check or delete
+func (config *Config) autoCleanup(log io.Writer) ([]string, error) {
+	orphans, err := config.orphans(log, func(output string) bool {
+		kind, _, _ := strings.Cut(output, ":")
+		k, ok := config.OutputKinds[kind]
+		return ok && k.AutoCleanup
+	})
+	if err != nil {
+		return nil, err
+	}
+	var gone, failed []string
+	for _, orphan := range orphans {
+		switch {
+		case orphan.Err != nil:
+			fmt.Fprintf(log, "%s: Checking orphan failed: %s\n", orphan.Output, orphan.Err)
+			failed = append(failed, orphan.Output)
+		case !orphan.Exists:
+			fmt.Fprintf(log, "%s: Orphan written by %s is already gone, forgetting\n", orphan.Output, orphan.WrittenBy)
+			gone = append(gone, orphan.Output)
+		default:
+			fmt.Fprintf(log, "%s: Deleting orphan written by %s\n", orphan.Output, orphan.WrittenBy)
+			if err := config.removeOrphan(log, orphan.Output); err != nil {
+				fmt.Fprintf(log, "%s: Deleting orphan failed: %s\n", orphan.Output, err)
+				failed = append(failed, orphan.Output)
+			}
+		}
+	}
+	return failed, config.forget(gone...)
 }

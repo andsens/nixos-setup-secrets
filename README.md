@@ -274,9 +274,24 @@ kube:homepage/sonarr-api-key                       written by Homepage (SONARR_A
 setup-secrets cleanup --delete deletes them.
 ```
 
-Cleanup never runs by itself: a destination enabled again later gets a new
-value only if the source can make one, and a generated password that no
-longer matches what a service has is worse than a stale Secret.
+`cleanup --delete` works for every kind. Deleting them automatically is
+opt-in per kind, with `autoCleanup`:
+
+```nix
+setup-secrets.outputKinds.kube.autoCleanup = true;
+```
+
+Every `--auto` run, whatever its `--group`, then deletes after storing the
+outputs of that kind that no enabled destination declares any more, and
+forgets those already gone. The TUI never deletes by itself. A check or
+delete that fails fails the run, so a run that can't reach what the kind
+needs fails on an orphan of it: the host group at boot, before the cluster
+is up, with a `kube` orphan left over.
+
+What stays a risk: a destination disabled for a while loses its output.
+Enabled again, it gets the old value back only if the source still has it.
+A source that generates the value makes a new one, and a service that kept
+the old one no longer matches it.
 
 An output is `<kind>:<id>`. The kind says how to check and delete it, with
 the id as `$OUTPUT`: `exists` exits 0 when the output is there and 1 when it

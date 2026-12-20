@@ -1,6 +1,6 @@
 # The units: the host group runs at boot before sysinit.target and again on every switch, the cluster group follows
 # a stand-in for the service it talks to. With --changed-only an unchanged destination is skipped, one whose output is
-# gone runs again; cleanup finds what a removed destination left behind
+# gone runs again; cleanup finds what a removed destination left behind, and with autoCleanup the unit deletes it
 { self, pkgs }:
 pkgs.testers.runNixOSTest {
   name = "setup-secrets-units";
@@ -82,6 +82,13 @@ pkgs.testers.runNixOSTest {
         hostFile
         clusterFile
       ];
+      specialisation.without-stable-auto.configuration.setup-secrets = {
+        destinations = lib.mkForce [
+          hostFile
+          clusterFile
+        ];
+        outputKinds.file.autoCleanup = true;
+      };
     };
   testScript = ''
     from datetime import timedelta
@@ -137,5 +144,12 @@ pkgs.testers.runNixOSTest {
         machine.succeed("setup-secrets cleanup --delete")
         machine.fail("test -e /var/lib/stable")
         assert "still declared" in machine.succeed("setup-secrets cleanup")
+
+    with subtest("with autoCleanup the unit of the group deletes what a removed destination wrote"):
+        machine.succeed("/run/booted-system/bin/switch-to-configuration test")
+        machine.succeed("test -s /var/lib/stable")
+        machine.succeed("/run/booted-system/specialisation/without-stable-auto/bin/switch-to-configuration test")
+        machine.fail("test -e /var/lib/stable")
+        assert "file:/var/lib/stable: Deleting orphan written by Stable file" in journal("setup-secrets@host"), journal("setup-secrets@host")
   '';
 }

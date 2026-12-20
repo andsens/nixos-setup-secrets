@@ -1080,7 +1080,7 @@ func (t *tui) dryRun() {
 
 // loadOrphans checks the outputs no destination declares any more and shows them
 func (t *tui) loadOrphans() {
-	orphans, err := t.config.orphans(t.logs)
+	orphans, err := t.config.orphans(t.logs, nil)
 	if err != nil {
 		fmt.Fprintf(t.logs, "Reading the state failed: %s\n", err)
 		return

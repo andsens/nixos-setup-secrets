@@ -58,6 +58,8 @@ type Destination struct {
 type OutputKind struct {
 	Exists string `json:"exists"`
 	Delete string `json:"delete"`
+	// Whether an --auto run deletes the orphans of this kind
+	AutoCleanup bool `json:"autoCleanup"`
 }
 
 const defaultTimeout = 30 * time.Second

@@ -9,8 +9,9 @@ import (
 	"strings"
 )
 
-// SetupAuto fetches and stores in one pass, only what changed with changedOnly. It fails when a fetch command
-// failed, or a destination failed or was skipped for a secret that has a command; a destination waiting for a secret
+// SetupAuto fetches and stores in one pass, only what changed with changedOnly, then deletes the orphans of the kinds
+// with AutoCleanup. It fails when a fetch command failed, a destination failed or was skipped
+// for a secret that has a command, or an orphan couldn't be checked or deleted; a destination waiting for a secret
 // someone has to type in doesn't count
 func SetupAuto(config *Config, changedOnly bool) error {
 	return setupAuto(config, os.Stderr, changedOnly)
@@ -52,12 +53,21 @@ func setupAuto(config *Config, log io.Writer, changedOnly bool) error {
 	if err := config.record(log, stored); err != nil {
 		fmt.Fprintf(log, "Recording the state failed: %s\n", err)
 	}
+	cleanupFailed, err := config.autoCleanup(log)
+	if err != nil {
+		fmt.Fprintf(log, "Cleaning up failed: %s\n", err)
+	}
 	var problems []string
 	if len(fetchFailed) > 0 {
 		problems = append(problems, "fetching "+strings.Join(fetchFailed, ", "))
 	}
 	if len(storeFailed) > 0 {
 		problems = append(problems, "storing "+strings.Join(storeFailed, ", "))
+	}
+	if len(cleanupFailed) > 0 {
+		problems = append(problems, "cleaning up "+strings.Join(cleanupFailed, ", "))
+	} else if err != nil {
+		problems = append(problems, "cleaning up")
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("Failed %s", strings.Join(problems, "; "))

@@ -330,6 +330,100 @@ func TestCleanup(t *testing.T) {
 	}
 }
 
+// autoCleanupConfig has a destination in the group host and one in cluster, which declare nothing, so every output in
+// the state is an orphan. Each orphan is a file in dir
+func autoCleanupConfig(t *testing.T, dir, kinds string, orphans ...string) *Config {
+	t.Helper()
+	config := testConfig(t, `{
+		"destinations": [
+			{"logPrefix": "host dest", "group": "host", "cmd": "true"},
+			{"logPrefix": "cluster dest", "group": "cluster", "cmd": "true"}
+		],
+		"outputKinds": {`+kinds+`}
+	}`)
+	config.statePath = filepath.Join(dir, "state.json")
+	err := updateState(config.statePath, func(state *State) {
+		for _, output := range orphans {
+			state.Outputs[output] = OutputState{WrittenBy: "gone"}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, output := range orphans {
+		_, file, _ := strings.Cut(output, ":")
+		os.WriteFile(file, nil, 0o600)
+	}
+	return config
+}
+
+const fileKind = `"exists": "test -e \"$OUTPUT\"", "delete": "rm -f -- \"$OUTPUT\""`
+
+func TestAutoCleanup(t *testing.T) {
+	dir := t.TempDir()
+	exists := func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+		return err == nil
+	}
+	recorded := func(config *Config, output string) bool {
+		state, err := readState(config.statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ok := state.Outputs[output]
+		return ok
+	}
+
+	// Off by default
+	config := autoCleanupConfig(t, dir, `"file": {`+fileKind+`}`, "file:"+dir+"/off")
+	if log, err := auto(t, config, false); err != nil || !exists("off") || !recorded(config, "file:"+dir+"/off") {
+		t.Errorf("a kind without autoCleanup: err %v\n%s", err, log)
+	}
+
+	// On for one kind, off for another, whatever the group of the run
+	config = autoCleanupConfig(t, dir, `"file": {`+fileKind+`, "autoCleanup": true}, "keep": {`+fileKind+`}`,
+		"file:"+dir+"/on", "keep:"+dir+"/keep")
+	if err := config.SelectGroups([]string{"host"}); err != nil {
+		t.Fatal(err)
+	}
+	log, err := auto(t, config, false)
+	if err != nil || exists("on") || recorded(config, "file:"+dir+"/on") ||
+		!strings.Contains(log, "file:"+dir+"/on: Deleting orphan written by gone\n") {
+		t.Errorf("a kind with autoCleanup: err %v\n%s", err, log)
+	}
+	if !exists("keep") || !recorded(config, "keep:"+dir+"/keep") || strings.Contains(log, dir+"/keep") {
+		t.Errorf("a kind without autoCleanup was touched:\n%s", log)
+	}
+
+	// An orphan already gone is forgotten
+	config = autoCleanupConfig(t, dir, `"file": {`+fileKind+`, "autoCleanup": true}`, "file:"+dir+"/gone")
+	os.Remove(filepath.Join(dir, "gone"))
+	log, err = auto(t, config, false)
+	if err != nil || recorded(config, "file:"+dir+"/gone") ||
+		!strings.Contains(log, "file:"+dir+"/gone: Orphan written by gone is already gone, forgetting\n") {
+		t.Errorf("an orphan already gone: err %v\n%s", err, log)
+	}
+
+	// A delete that fails fails the run and keeps the orphan
+	config = autoCleanupConfig(t, dir, `"broken": {"exists": "true", "delete": "exit 3", "autoCleanup": true}`,
+		"broken:"+dir+"/broken")
+	log, err = auto(t, config, false)
+	if err == nil || err.Error() != "Failed cleaning up broken:"+dir+"/broken" ||
+		!strings.Contains(log, "broken:"+dir+"/broken: Deleting orphan failed: exit status 3\n") ||
+		!recorded(config, "broken:"+dir+"/broken") {
+		t.Errorf("a failing delete: err %v\n%s", err, log)
+	}
+
+	// So does a check that fails
+	config = autoCleanupConfig(t, dir, `"unreachable": {"exists": "exit 2", "delete": "true", "autoCleanup": true}`,
+		"unreachable:"+dir+"/unreachable")
+	log, err = auto(t, config, false)
+	if err == nil || err.Error() != "Failed cleaning up unreachable:"+dir+"/unreachable" ||
+		!strings.Contains(log, "unreachable:"+dir+"/unreachable: Checking orphan failed: exit status 2\n") {
+		t.Errorf("a failing check: err %v\n%s", err, log)
+	}
+}
+
 func TestOutputExists(t *testing.T) {
 	config := testConfig(t, `{"outputKinds": {"odd": {"exists": "exit 2"}, "file": {"exists": "test -e \"$OUTPUT\""}}}`)
 	var log bytes.Buffer

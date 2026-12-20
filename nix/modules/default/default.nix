@@ -197,8 +197,8 @@ in
               description = ''
                 What the command writes, as `<kind>:<id>` with a kind from `outputKinds`: `file:/etc/secrets.d/key`,
                 `kube:homepage/sonarr-api-key`. setup-secrets records the outputs it writes; `setup-secrets cleanup`
-                lists those no destination declares any more and `--delete` deletes them. With `--changed-only` a
-                destination whose output is gone runs again.
+                lists those no destination declares any more and `--delete` deletes them, as does every `--auto` run for
+                a kind with `autoCleanup`. With `--changed-only` a destination whose output is gone runs again.
               '';
               type = lib.types.listOf (lib.types.strMatching "[^:]+:.+");
               default = [ ];
@@ -232,6 +232,15 @@ in
             delete = lib.mkOption {
               description = "Command that deletes `$OUTPUT`.";
               type = lib.types.str;
+            };
+            autoCleanup = lib.mkOption {
+              description = ''
+                Whether every `--auto` run, the units of all groups included, deletes after storing the outputs of
+                this kind that no enabled destination declares any more. A destination disabled for a while loses its
+                output, and if its source generates the value, it gets a new one when enabled again.
+              '';
+              type = lib.types.bool;
+              default = false;
             };
           };
         }
